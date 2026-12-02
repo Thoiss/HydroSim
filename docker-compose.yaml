@@ -259,6 +259,7 @@ services:
       - opensearch-data1:/usr/share/opensearch/data
     networks:
       - opensearch-net
+
   opensearch-dashboards:
     image: opensearchproject/opensearch-dashboards:latest
     container_name: opensearch-dashboards
@@ -277,6 +278,7 @@ services:
       DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
     networks:
       - opensearch-net
+
   fluent-bit:
     container_name: fluent-bit
     build:
@@ -288,13 +290,14 @@ services:
       - ./epanet/app:/var/log/epanet:ro
       - ./mqtt/log:/var/log/mqtt:ro
       - fluent-bit-buffer:/var/fluent-bit/buffer
-      - ./zeek/logs:/var/log/zeek:ro      
+      - ./zeek/logs:/var/log/zeek:ro
     ports:
       - 24224:24224
     depends_on:
       - data-prepper
     networks:
       - opensearch-net
+
   data-prepper:
     container_name: data-prepper
     build:
@@ -308,6 +311,7 @@ services:
       - opensearch-node
     networks:
       - opensearch-net
+
   mosquitto:
     image: eclipse-mosquitto:2
     container_name: mosquitto
@@ -319,8 +323,8 @@ services:
       - ./mqtt/certs:/mosquitto/certs
       - ./mqtt/log:/mosquitto/log
     user: "1883"
-  
-  #plc-sim
+
+  # PLC-simulator
   plc-sim:
     image: python:3.11-slim
     container_name: plc-sim
@@ -337,7 +341,7 @@ services:
     networks:
       - plc_network
 
-  #zeek Modbus sniffer
+  # Zeek Modbus-sniffer (host-capture op de plc_network-bridge)
   zeek:
     image: zeek/zeek:latest
     container_name: zeek
@@ -351,10 +355,33 @@ services:
       - ./zeek/logs:/logs
       - ./zeek/local.zeek:/usr/local/zeek/share/zeek/site/local.zeek:ro
 
+  # Trivy security-scanner (CVE's + misconfiguratie -> OpenSearch).
+  # One-shot achter een profile: draait NIET met 'up', wel via:
+  #   docker compose run --rm security-scanner
+  security-scanner:
+    build: ./security-scanner
+    container_name: security-scanner
+    profiles: ["scan"]
+    restart: "no"
+    environment:
+      OPENSEARCH_URL: "https://opensearch-node1:9200"
+      OPENSEARCH_USER: "admin"
+      OPENSEARCH_PASSWORD: "Patat123!"
+      SCAN_IMAGES: "scadalts/scadalts:v2.7.5.2,hydrosim-website,mysql/mysql-server:8.0.32,eclipse-mosquitto:2,hydrosim-plc-zone0"
+      SCAN_SEVERITIES: "CRITICAL,HIGH"
+      REPO_PATH: "/repo"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - .:/repo:ro
+      - trivy-cache:/root/.cache/trivy
+    networks:
+      - opensearch-net
+
 volumes:
   opensearch-data1:
   fluent-bit-buffer:
-  
+  trivy-cache:
+
 networks:
   intranet:
   plc_network:
