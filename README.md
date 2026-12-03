@@ -33,6 +33,11 @@ This project integrates EPANET, OpenPLC, and ScadaLTS to create a comprehensive 
 - #### PLC
     Receives the state of the simulation using modbus instructions, which can be used to physically demonstrate the state of the simulation.
 
+### Documentation & visualization
+
+- #### Interactive architecture & documentation model
+    A static Apache (`httpd`) container that serves the HydroSim knowledge hub (`interactieve-archictuur/webapp`): a data-driven, hash-routed web app (`index.html` + `css/` + `js/`) organised into six sections — **Overzicht**, **Architectuur** (PERA diagram, network segmentation, component docs), **Kwetsbaarheden** (one consolidated register with HydroSim-context risk, measures, risk matrix), **Scenario's** (self-made + MITRE ATT&CK attack scenarios, purple-team scenarios, the practicum chain), **Operations** (ports, monitoring/log sources, detection catalogue) and **Bronnen & methode**. Reachable on host port **8090** once the stack is up: `http://localhost:8090/`.
+
 ## Features
 
 - Realistic simulation of water network behavior
@@ -64,6 +69,7 @@ If something goes wrong while trying to generate the certificates, check ["Setup
 - [OpenSearch](docs/opensearch.md)
 - [ScadaLTS](docs/scadalts.md)
 - [MQTT broker](docs/mqtt.md)
+- Interactive architecture model — Apache container, served on port 8090 (`interactieve-archictuur/`)
 
 ## Dev container (EPANET debugging)
 - Install the VS Code Dev Containers extension and open this folder in VS Code.
