@@ -377,6 +377,19 @@ services:
     networks:
       - opensearch-net
 
+  # Documentatie / visualisatie
+  # Statische Apache-container met het interactieve HydroSim PERA-architectuurmodel.
+  interactive-arch:
+    container_name: interactive-arch
+    build:
+      context: ./interactieve-archictuur/.
+      dockerfile: Dockerfile
+    restart: "always"
+    ports:
+      - "8090:80"
+    networks:
+      - intranet
+
 volumes:
   opensearch-data1:
   fluent-bit-buffer:
