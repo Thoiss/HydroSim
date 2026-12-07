@@ -43,7 +43,7 @@ epanet-pipeline:
           log: [ "%{TIMESTAMP_ISO8601:timestamp} %{LOGLEVEL:level} %{DATA:logger}: %{GREEDYDATA:message}" ]
     - grok:
         match:
-          message: [ '%{DATA:zone}\s*\|\s*%{DATA:device}\s*\|\s*%{WORD:dtype}\s*\|\s*%{WORD:state}\s*\|[^,]*,\s*%{NUMBER:value:int}' ]
+          message: [ '%{DATA:zone}\s*\|\s*%{DATA:device}\s*\|\s*%{WORD:dtype}\s*\|\s*%{WORD:state}\s*\|[^,]*,\s*%{NUMBER:value:int}', '%{DATA:zone}\s*\|\s*%{DATA:device}\s*\|\s*%{WORD:dtype}\s*\|\s*%{WORD:metric}\s+%{NUMBER:fvalue:double}\s*\|\s*Reg\s+%{NUMBER:reg:int}' ]
     - date:
         match:
           - key: "timestamp"
