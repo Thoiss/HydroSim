@@ -27,6 +27,6 @@ hook Modbus::log_policy(rec: Modbus::Info, id: Log::ID, filter: Log::Filter)
 	{
 	if ( ! rec?$func || /WRITE/ !in rec$func )
 		break;
-	if ( rec$id$orig_h == 172.21.0.10 || rec$id$orig_h == 172.21.0.8 )
+	if ( rec$id$orig_h == 172.21.0.10 || rec$id$orig_h == 172.21.0.9 || rec$id$orig_h == 172.21.0.8 )
 		break;
 	}
