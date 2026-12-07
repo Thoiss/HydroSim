@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HydroSim OT-overzicht</title>
+<!--
+  HydroSim — operationeel overzicht (PROTOTYPE, voorbeelddata).
+  Topologie naar de ScadaLTS-HMI:
+    Zone 0 (hub): bronklep -> 4 pompen -> per wijk: inlaatklep -> Tank wijk N -> uitlaatklep -> Zone N
+    Zone 1-4 (wijk): inlaatklep -> 1 pomp -> uitlaatklep -> junction -> 3 woningen
+
+  LIVE-KOPPELING LATER — vervang buildSampleState() door fetches naar OpenSearch (server-side proxy, geen creds in de pagina):
+    - Pompen  : terms(device.keyword)+top_hits(1,@timestamp desc) op epanet_logs, dtype:PUMP  -> value (1/0) per pomp
+    - Kleppen : idem, dtype:TCV   -> state OPEN/DICHT per klep (echte namen z0-valve0..8, z{n}-valve1/2)
+    - Tanks   : idem, dtype:TANK  -> fvalue (metric:LEVEL) per device z0-tank1..4; alarm <5 (laag) / >15 (hoog)
+    - Flow    : idem, dtype:METER -> fvalue (metric:FLOW): hub z0-valve0-z0-junction1 + per zone z{n}-valve2-z{n}-point1
+    - Alerts  : .opendistro-alerting-alerts, state:ACTIVE -> per monitor (D03/D04b/D05a/D07)
+  (grok in opensearch/log_pipeline.yaml parset nu PUMP/TCV -> value:int en TANK/METER -> metric + fvalue:double)
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Plan: industrieel SCADA-overzicht. Teal accent (water), neutrals naar teal.
+     Semantische kleuren (ok/warn/crit) los van accent. Plex Sans UI + Plex Mono voor waarden. */
+  :root{
+    --bg:#eaeef2; --surface:#ffffff; --surface-2:#f4f7f9; --surface-3:#eef2f5;
+    --border:#d3dce3; --border-strong:#bcc8d1;
+    --text:#152029; --text-dim:#5c6c7a; --text-faint:#8795a1;
+    --accent:#0e7c9b; --accent-soft:#d7edf3;
+    --ok:#1f9e57; --ok-soft:#e0f3e8;
+    --warn:#c9820a; --warn-soft:#faeed4;
+    --crit:#d1362f; --crit-soft:#fadddb;
+    --shadow:0 1px 2px rgba(20,32,41,.06), 0 2px 8px rgba(20,32,41,.05);
+    --radius:12px;
+    --font:"IBM Plex Sans", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    --mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#0d141b; --surface:#151f29; --surface-2:#1b2733; --surface-3:#21303d;
+      --border:#283747; --border-strong:#364857;
+      --text:#e7eef4; --text-dim:#93a4b3; --text-faint:#6c7e8d;
+      --accent:#3bb6d6; --accent-soft:#113039;
+      --ok:#34c67e; --ok-soft:#10301f; --warn:#f0a92b; --warn-soft:#352709; --crit:#ef5b5b; --crit-soft:#3a1716;
+      --shadow:0 1px 2px rgba(0,0,0,.3), 0 2px 10px rgba(0,0,0,.25); color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --bg:#0d141b; --surface:#151f29; --surface-2:#1b2733; --surface-3:#21303d;
+    --border:#283747; --border-strong:#364857;
+    --text:#e7eef4; --text-dim:#93a4b3; --text-faint:#6c7e8d;
+    --accent:#3bb6d6; --accent-soft:#113039;
+    --ok:#34c67e; --ok-soft:#10301f; --warn:#f0a92b; --warn-soft:#352709; --crit:#ef5b5b; --crit-soft:#3a1716;
+    --shadow:0 1px 2px rgba(0,0,0,.3), 0 2px 10px rgba(0,0,0,.25); color-scheme:dark;
+  }
+
+  *{box-sizing:border-box}
+  body{margin:0; background:var(--bg); color:var(--text); font-family:var(--font); line-height:1.45; -webkit-font-smoothing:antialiased}
+  .wrap{max-width:1200px; margin:0 auto; padding:20px 16px 48px}
+
+  header{display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:18px}
+  .brand{display:flex; align-items:baseline; gap:10px; margin-right:auto}
+  .brand h1{font-size:1.25rem; font-weight:700; margin:0; letter-spacing:-.01em}
+  .brand .sub{font-size:.8rem; color:var(--text-dim); font-weight:500}
+  .demo-badge{font:600 .68rem/1 var(--mono); letter-spacing:.08em; text-transform:uppercase; color:var(--warn);
+    background:var(--warn-soft); border:1px solid color-mix(in srgb,var(--warn) 35%,transparent); padding:5px 8px; border-radius:999px}
+  .live{display:flex; align-items:center; gap:8px; font-size:.82rem; color:var(--text-dim)}
+  .dot{width:9px; height:9px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 3px var(--ok-soft)}
+  @media (prefers-reduced-motion: no-preference){ .dot{animation:pulse 2.4s ease-in-out infinite} }
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .live .mono{font-family:var(--mono); color:var(--text)}
+  .theme-btn{font:500 .8rem var(--font); color:var(--text-dim); background:var(--surface); border:1px solid var(--border);
+    border-radius:8px; padding:6px 10px; cursor:pointer}
+  .theme-btn:hover{border-color:var(--border-strong); color:var(--text)}
+
+  .kpis{display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:18px}
+  .kpi{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px; box-shadow:var(--shadow)}
+  .kpi .label{font-size:.74rem; color:var(--text-dim); font-weight:500; text-transform:uppercase; letter-spacing:.04em}
+  .kpi .val{font:700 1.85rem/1.1 var(--mono); margin-top:6px; font-variant-numeric:tabular-nums}
+  .kpi .val small{font-size:.85rem; color:var(--text-faint); font-weight:500}
+  .kpi.alert .val{color:var(--crit)} .kpi.ok .val{color:var(--ok)}
+
+  .grid{display:grid; grid-template-columns:1fr 330px; gap:16px; align-items:start}
+  @media (max-width:900px){ .grid{grid-template-columns:1fr} .kpis{grid-template-columns:repeat(2,1fr)} }
+  .col-main{display:flex; flex-direction:column; gap:16px}
+
+  .panel{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow)}
+  .panel > h2{font-size:.82rem; font-weight:600; text-transform:uppercase; letter-spacing:.05em; color:var(--text-dim);
+    margin:0; padding:13px 16px; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:8px}
+  .count{font-family:var(--mono); font-weight:500; color:var(--text-faint); text-transform:none; letter-spacing:0}
+
+  .zhead{display:flex; align-items:center; gap:10px; padding:13px 16px; border-bottom:1px solid var(--border)}
+  .zhead .zn{font-weight:700; font-size:1rem}
+  .zhead .zmeta{font:.72rem var(--mono); color:var(--text-faint)}
+  .zhead.has-crit{box-shadow:inset 4px 0 0 var(--crit)} .zhead.has-warn{box-shadow:inset 4px 0 0 var(--warn)}
+  .tri{margin-left:auto; width:24px; height:24px; flex:none}
+  .tri svg{width:100%; height:100%; display:block}
+  .tri.crit{color:var(--crit)} .tri.warn{color:var(--warn)}
+
+  .sec{padding:14px 16px}
+  .sec + .sec{border-top:1px dashed var(--border)}
+  .sec h3{font:600 .7rem/1 var(--font); text-transform:uppercase; letter-spacing:.06em; color:var(--text-faint); margin:0 0 10px}
+
+  /* chips */
+  .chips{display:flex; flex-wrap:wrap; gap:8px}
+  .chip{display:inline-flex; align-items:center; gap:7px; border:1px solid var(--border); border-radius:8px;
+    padding:7px 10px; background:var(--surface-2); font-size:.78rem; font-weight:600; white-space:nowrap}
+  .chip .cl{font:.64rem var(--mono); color:var(--text-faint); font-weight:500}
+  .chip .st{display:inline-flex; align-items:center; gap:5px}
+  .chip .st::before{content:""; width:8px; height:8px; border-radius:50%; background:var(--text-faint)}
+  .chip.pump.on{border-color:color-mix(in srgb,var(--ok) 45%,var(--border)); background:var(--ok-soft)}
+  .chip.pump.on .st{color:var(--ok)} .chip.pump.on .st::before{background:var(--ok)}
+  .chip.pump.off .st{color:var(--text-dim)}
+  .chip.valve.open{border-color:color-mix(in srgb,var(--accent) 45%,var(--border)); background:var(--accent-soft)}
+  .chip.valve.open .st{color:var(--accent)} .chip.valve.open .st::before{background:var(--accent); clip-path:polygon(0 0,100% 50%,0 100%,50% 50%)}
+  .chip.valve.dicht .st{color:var(--text-dim)} .chip.valve.dicht .st::before{border-radius:1px}
+  .chip .nm{display:flex; flex-direction:column; line-height:1.15}
+
+  /* wijk-tanks grid in zone 0 */
+  .wijken{display:grid; grid-template-columns:repeat(4,1fr); gap:12px}
+  @media (max-width:720px){ .wijken{grid-template-columns:repeat(2,1fr)} }
+  @media (max-width:420px){ .wijken{grid-template-columns:1fr} }
+  .wijk{border:1px solid var(--border); border-radius:10px; padding:11px; background:var(--surface-2); display:flex; flex-direction:column; gap:9px}
+  .wijk .wt{font:600 .8rem var(--font); display:flex; align-items:center; gap:6px} .wijk .wt small{color:var(--text-faint); font-weight:500; font-family:var(--mono); font-size:.68rem}
+  .wijk .wt .tri{width:18px; height:18px}
+  .tank{display:flex; align-items:center; gap:9px}
+  .tank .bar{flex:1; height:36px; border:1px solid var(--border-strong); border-radius:5px; background:var(--surface-3); position:relative; overflow:hidden}
+  .tank .fill{position:absolute; left:0; right:0; bottom:0; background:linear-gradient(0deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--surface))); opacity:.8}
+  .tank .lvl{font:600 .9rem var(--mono); font-variant-numeric:tabular-nums; min-width:46px; text-align:right}
+  .tank.low .fill{background:var(--warn)} .tank.low .lvl{color:var(--warn)}
+  .tank.high .fill{background:var(--crit)} .tank.high .lvl{color:var(--crit)}
+  .wvalves{display:flex; gap:7px} .wvalves .chip{flex:1; justify-content:center; padding:6px 7px; font-size:.72rem}
+
+  /* wijkzones */
+  .wz-grid{display:grid; grid-template-columns:repeat(2,1fr); gap:0}
+  @media (max-width:620px){ .wz-grid{grid-template-columns:1fr} }
+  .wz{padding:14px 16px; border-top:1px solid var(--border)}
+  .wz:nth-child(-n+2){border-top:0}
+  .wz-grid .wz:nth-child(2n){border-left:1px solid var(--border)}
+  @media (max-width:620px){ .wz-grid .wz{border-left:0!important} .wz:nth-child(2){border-top:1px solid var(--border)} }
+  .wz-head{display:flex; align-items:center; gap:8px; margin-bottom:10px}
+  .wz-head .wzn{font-weight:700} .wz-head .wzm{font:.7rem var(--mono); color:var(--text-faint)}
+  .wz-chain{display:flex; flex-wrap:wrap; gap:7px; align-items:center}
+  .wz-foot{display:flex; align-items:center; gap:14px; margin-top:10px; font-size:.76rem; color:var(--text-dim)}
+  .wz-foot b{font:600 .95rem var(--mono); color:var(--text); font-variant-numeric:tabular-nums}
+  .huis{display:inline-flex; gap:3px; color:var(--text-faint)}
+  .huis svg{width:15px; height:15px}
+
+  /* alerts */
+  .alerts{padding:4px 0}
+  .alert-row{display:flex; gap:10px; padding:11px 16px; border-bottom:1px solid var(--border)}
+  .alert-row:last-child{border-bottom:0}
+  .stripe{flex:none; width:4px; border-radius:2px; background:var(--text-faint)}
+  .alert-row.critical .stripe{background:var(--crit)} .alert-row.warning .stripe{background:var(--warn)}
+  .a-body{min-width:0; flex:1}
+  .a-top{display:flex; align-items:center; gap:7px; flex-wrap:wrap}
+  .a-code{font:600 .72rem var(--mono); padding:1px 6px; border-radius:5px; background:var(--surface-3); color:var(--text-dim)}
+  .alert-row.critical .a-code{background:var(--crit-soft); color:var(--crit)}
+  .alert-row.warning .a-code{background:var(--warn-soft); color:var(--warn)}
+  .a-title{font-size:.86rem; font-weight:600}
+  .a-detail{font-size:.78rem; color:var(--text-dim); margin-top:3px; word-wrap:break-word}
+  .a-meta{font:.7rem var(--mono); color:var(--text-faint); margin-top:4px; display:flex; gap:10px; flex-wrap:wrap}
+  .no-alerts{padding:22px 16px; text-align:center; color:var(--ok); font-size:.85rem}
+
+  .legend{display:flex; gap:16px; flex-wrap:wrap; padding:11px 16px; font-size:.74rem; color:var(--text-dim); border-top:1px solid var(--border)}
+  .legend span{display:inline-flex; align-items:center; gap:6px}
+  .lg{width:10px; height:10px; border-radius:50%}
+  footer{margin-top:22px; font-size:.75rem; color:var(--text-faint); text-align:center; line-height:1.6}
+  footer code{font-family:var(--mono); background:var(--surface-3); padding:1px 5px; border-radius:4px; color:var(--text-dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand"><h1>HydroSim OT-overzicht</h1><span class="sub">waterdistributie · pompen, kleppen &amp; tanks</span></div>
+    <span class="demo-badge" title="Voorbeelddata, nog niet gekoppeld aan OpenSearch">demo-data</span>
+    <div class="live"><span class="dot"></span><span>laatste data <span class="mono" id="age">0s</span> geleden</span></div>
+    <button class="theme-btn" id="theme" type="button">Donker/licht</button>
+  </header>
+
+  <section class="kpis" id="kpis" aria-label="Samenvatting"></section>
+
+  <div class="grid">
+    <div class="col-main">
+      <section class="panel" id="zone0"></section>
+      <section class="panel">
+        <h2>Wijkzones <span class="count" id="wzcount"></span></h2>
+        <div class="wz-grid" id="wijkzones"></div>
+      </section>
+    </div>
+    <aside class="panel">
+      <h2>Actieve waarschuwingen</h2>
+      <div class="alerts" id="alerts"></div>
+      <div class="legend">
+        <span><i class="lg" style="background:var(--ok)"></i>pomp AAN</span>
+        <span><i class="lg" style="background:var(--accent)"></i>klep OPEN</span>
+        <span><i class="lg" style="background:var(--text-faint)"></i>uit / dicht</span>
+      </div>
+    </aside>
+  </div>
+
+  <footer>
+    Prototype met voorbeelddata — topologie naar de ScadaLTS-HMI (Zone 0-hub + 4 wijkzones).<br>
+    Live koppelen: vervang <code>buildSampleState()</code> door fetches via een server-side proxy naar <code>epanet_logs</code> (dtype PUMP/TCV/TANK/METER, veld <code>fvalue</code>) en <code>.opendistro-alerting-alerts</code>.
+  </footer>
+</div>
+
+<script>
+// ---- Topologie (naar de HMI) ----
+const Z0_PUMPS = [
+  {dev:"z0-pump1",label:"Pomp 0",coil:4},{dev:"z0-pump2",label:"Pomp 1",coil:5},
+  {dev:"z0-pump3",label:"Pomp 2",coil:6},{dev:"z0-pump4",label:"Pomp 3",coil:7}];
+const Z0_WIJKEN = [ // elke tank voedt één wijkzone; tank z0-tankN; hub-kleppen z0-valve1..4 (inlaat) / z0-valve5..8 (uitlaat)
+  {wijk:1, naar:"Zone 1", tank:"z0-tank1", inlet:"z0-valve1", outlet:"z0-valve5"},
+  {wijk:2, naar:"Zone 2", tank:"z0-tank2", inlet:"z0-valve2", outlet:"z0-valve6"},
+  {wijk:3, naar:"Zone 3", tank:"z0-tank3", inlet:"z0-valve3", outlet:"z0-valve7"},
+  {wijk:4, naar:"Zone 4", tank:"z0-tank4", inlet:"z0-valve4", outlet:"z0-valve8"}];
+const WIJKZONES = [
+  {id:"plc-zone1", nr:1, pump:{dev:"z1-pump1",coil:1}, flow:"z1-valve2-z1-point1", huizen:3},
+  {id:"plc-zone2", nr:2, pump:{dev:"z2-pump1",coil:1}, flow:"z2-valve2-z2-point1", huizen:3},
+  {id:"plc-zone3", nr:3, pump:{dev:"z3-pump1",coil:1}, flow:"z3-valve2-z3-point1", huizen:3},
+  {id:"plc-zone4", nr:4, pump:{dev:"z4-pump1",coil:1}, flow:"z4-valve2-z4-point1", huizen:3}];
+// Tank-drempels uit de EPANET-twin (write_plc): laag < 5, hoog > 15. Balkschaal = 20.
+const TANK_LOW=5, TANK_HIGH=15, TANK_SCALE=20;
+const tankState = lvl => lvl<TANK_LOW ? "low" : lvl>TANK_HIGH ? "high" : "ok";
+
+// ---- Voorbeeld-"live"-state (later uit OpenSearch) ----
+function buildSampleState(){
+  return {
+    pumps:{ "z0-pump1":1,"z0-pump2":1,"z0-pump3":1,"z0-pump4":0, "z1-pump1":0,"z2-pump1":1,"z3-pump1":0,"z4-pump1":1 },
+    valves:{ // OPEN of DICHT — echte device-namen uit epanet_logs (dtype:TCV)
+      "z0-valve0":"OPEN",
+      "z0-valve1":"OPEN","z0-valve2":"OPEN","z0-valve3":"DICHT","z0-valve4":"OPEN",
+      "z0-valve5":"DICHT","z0-valve6":"OPEN","z0-valve7":"DICHT","z0-valve8":"OPEN",
+      "z1-valve1":"DICHT","z1-valve2":"OPEN", "z2-valve1":"OPEN","z2-valve2":"OPEN",
+      "z3-valve1":"DICHT","z3-valve2":"DICHT", "z4-valve1":"OPEN","z4-valve2":"OPEN" },
+    tanks:{ "z0-tank1":10.0, "z0-tank2":8.4, "z0-tank3":12.1, "z0-tank4":3.2 },
+    flow:{ "z0-valve0-z0-junction1":0.007, "z1-valve2-z1-point1":0.0, "z2-valve2-z2-point1":18.3,
+           "z3-valve2-z3-point1":0.0, "z4-valve2-z4-point1":15.7 },
+    alerts:[
+      { code:"D03", severity:"critical", zone:"plc-zone1", title:"Ongeautoriseerde Modbus coil-write",
+        detail:"WRITE_SINGLE_COIL vanaf 172.21.0.99 — bron buiten de allowlist", technique:"T0855", ts:"20:41:12" },
+      { code:"D05a", severity:"warning", zone:null, title:"MQTT: geweigerd certificaat",
+        detail:"TLS-handshake geweigerd — onbekend client-certificaat op :8883", technique:"T0886", ts:"20:38:04" },
+    ],
+  };
+}
+
+const triSVG='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.6 1.3 21.4h21.4L12 2.6Z"/><rect x="11" y="9" width="2" height="6" rx="1" fill="var(--surface)"/><rect x="11" y="16.4" width="2" height="2" rx="1" fill="var(--surface)"/></svg>';
+const huisSVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/></svg>';
+
+let state = buildSampleState();   // fallback tot de eerste live-fetch lukt
+let live = false;
+let loadedAt = Date.now();
+
+const zoneAlerts = z => state.alerts.filter(a=>a.zone===z);
+function sevOf(z){ const a=zoneAlerts(z); if(a.some(x=>x.severity==="critical"))return"crit"; if(a.length)return"warn"; return null; }
+function triFor(z){ const s=sevOf(z); if(!s)return""; return `<span class="tri ${s}" title="${zoneAlerts(z).map(a=>a.code+" "+a.title).join(" · ")}">${triSVG}</span>`; }
+const pumpChip=(dev,label,coil)=>{const on=state.pumps[dev]===1;return `<div class="chip pump ${on?"on":"off"}"><span class="nm">${label}<span class="cl">${dev} · coil ${coil}</span></span><span class="st">${on?"AAN":"UIT"}</span></div>`;};
+const valveChip=(key,label)=>{const open=state.valves[key]==="OPEN";return `<div class="chip valve ${open?"open":"dicht"}"><span class="nm">${label}</span><span class="st">${open?"OPEN":"DICHT"}</span></div>`;};
+
+function renderKpis(){
+  const pumpsOn=Object.values(state.pumps).filter(v=>v===1).length;
+  const vOpen=Object.values(state.valves).filter(v=>v==="OPEN").length, vTot=Object.keys(state.valves).length;
+  const alarmTanks=Object.values(state.tanks).filter(v=>typeof v==="number"&&(v<TANK_LOW||v>TANK_HIGH)).length;
+  const active=state.alerts.length, crit=state.alerts.filter(a=>a.severity==="critical").length;
+  document.getElementById("kpis").innerHTML=[
+    kpi("Pompen AAN",`${pumpsOn}<small>/8</small>`, pumpsOn>0?"ok":""),
+    kpi("Kleppen open",`${vOpen}<small>/${vTot}</small>`,""),
+    kpi("Tanks alarm",`${alarmTanks}<small>/4</small>`, alarmTanks?"alert":"ok"),
+    kpi("Waarschuwingen",`${active}`, crit?"alert":active?"":"ok"),
+  ].join("");
+}
+const kpi=(l,v,c)=>`<div class="kpi ${c}"><div class="label">${l}</div><div class="val">${v}</div></div>`;
+
+function renderZone0(){
+  const pumps=Z0_PUMPS.map(p=>pumpChip(p.dev,p.label,p.coil)).join("");
+  const wijken=Z0_WIJKEN.map(w=>{
+    const lvl=state.tanks[w.tank], has=typeof lvl==="number";
+    const ts=has?tankState(lvl):"ok", pct=has?Math.max(4,Math.min(100,lvl/TANK_SCALE*100)):0;
+    const warn = has&&ts!=="ok" ? `<span class="tri ${ts==="high"?"crit":"warn"}" title="Tankniveau ${ts==="high"?"hoog (>15)":"laag (<5)"}">${triSVG}</span>` : "";
+    return `<div class="wijk">
+      <div class="wt">Tank wijk ${w.wijk} <small>${w.tank} → ${w.naar}</small>${warn}</div>
+      <div class="tank ${ts}"><div class="bar"><div class="fill" style="height:${pct}%"></div></div><div class="lvl">${has?lvl.toFixed(1):"–"}</div></div>
+      <div class="wvalves">${valveChip(w.inlet,"Inlaat")}${valveChip(w.outlet,"Uitlaat")}</div>
+    </div>`;
+  }).join("");
+  document.getElementById("zone0").innerHTML=`
+    <div class="zhead ${sevOf("plc-zone0")==="crit"?"has-crit":sevOf("plc-zone0")==="warn"?"has-warn":""}">
+      <span class="zn">Zone 0 — distributiehub</span>
+      <span class="zmeta">4 pompen · 9 kleppen · 4 tanks · bronflow ${(state.flow["z0-valve0-z0-junction1"]??0).toFixed(3)} L/s</span>
+      ${triFor("plc-zone0")}
+    </div>
+    <div class="sec"><h3>Bron &amp; pompen</h3><div class="chips">${valveChip("z0-valve0","Bronklep")}${pumps}</div></div>
+    <div class="sec"><h3>Wijk-tanks &amp; kleppen</h3><div class="wijken">${wijken}</div></div>`;
+}
+
+function renderWijkzones(){
+  document.getElementById("wzcount").textContent=`${WIJKZONES.length} zones`;
+  document.getElementById("wijkzones").innerHTML=WIJKZONES.map(z=>{
+    const sev=sevOf(z.id);
+    const huizen=Array.from({length:z.huizen}).map(()=>huisSVG).join("");
+    return `<div class="wz">
+      <div class="wz-head">
+        <span class="wzn">Zone ${z.nr}</span><span class="wzm">wijk ${z.nr}</span>${triFor(z.id)}
+      </div>
+      <div class="wz-chain">
+        ${valveChip("z"+z.nr+"-valve1","Inlaat")}
+        ${pumpChip(z.pump.dev,"Pomp",z.pump.coil)}
+        ${valveChip("z"+z.nr+"-valve2","Uitlaat")}
+      </div>
+      <div class="wz-foot">
+        <span>flow <b>${(state.flow[z.flow]??0).toFixed(1)}</b> L/s</span>
+        <span class="huis" title="${z.huizen} woningen">${huizen}</span>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function renderAlerts(){
+  const el=document.getElementById("alerts");
+  if(!state.alerts.length){el.innerHTML='<div class="no-alerts">Geen actieve waarschuwingen — alle bronnen normaal.</div>';return;}
+  el.innerHTML=state.alerts.map(a=>`<div class="alert-row ${a.severity}"><div class="stripe"></div>
+    <div class="a-body"><div class="a-top"><span class="a-code">${a.code}</span><span class="a-title">${a.title}</span></div>
+    <div class="a-detail">${a.detail}</div>
+    <div class="a-meta"><span>${a.zone||"systeem"}</span><span>${a.technique}</span><span>${a.ts}</span></div></div></div>`).join("");
+}
+
+function renderAll(){ renderKpis(); renderZone0(); renderWijkzones(); renderAlerts(); }
+renderAll();
+
+setInterval(()=>{document.getElementById("age").textContent=Math.round((Date.now()-loadedAt)/1000)+"s";},1000);
+
+// ---- Live data via de server-side proxy (/api/state). Lukt dit niet (bv. de artifact-
+//      preview op claude.ai, zonder proxy), dan blijft de voorbeelddata staan. ----
+function setBadge(isLive){
+  const b=document.querySelector(".demo-badge"); if(!b) return;
+  b.textContent=isLive?"live":"demo-data";
+  b.style.color=isLive?"var(--ok)":""; b.style.background=isLive?"var(--ok-soft)":"";
+  b.title=isLive?"Live data uit OpenSearch (epanet_logs)":"Voorbeelddata — proxy /api/state niet bereikbaar";
+}
+async function loadState(){
+  try{
+    const r=await fetch("api/state",{cache:"no-store"}); if(!r.ok) throw new Error(r.status);
+    const d=await r.json(); if(d.error) throw new Error(d.error);
+    state={ pumps:d.pumps||{}, valves:d.valves||{}, tanks:d.tanks||{}, flow:d.flow||{}, alerts:d.alerts||[] };
+    live=true; setBadge(true);
+    loadedAt=d.ts?Date.parse(d.ts):Date.now();
+    renderAll();
+  }catch(e){ if(!live) setBadge(false); }  // nog nooit live geweest → voorbeelddata tonen
+}
+loadState();
+setInterval(loadState, 5000);
+
+document.getElementById("theme").addEventListener("click",()=>{
+  const cur=document.documentElement.getAttribute("data-theme");
+  const dark=cur?cur==="dark":matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.setAttribute("data-theme",dark?"light":"dark");
+});
+</script>
+</body>
+</html>
