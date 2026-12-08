@@ -24,3 +24,5 @@ website/info.php
 
 /known_vulnerabilities/
 /Notes (verslag)/
+
+/.claude/settings.local.json
